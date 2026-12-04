@@ -1,0 +1,83 @@
+# Qwen4-35B-A3B on a single NVIDIA DGX Spark (GB10, SM 12.1) — SGLang + DFlash2.
+#
+# Default checkpoint: RadixArk/Qwen4-35B-A3B-NVFP4 (Marlin W4A16 NVFP4 routed MoE,
+# BF16 dense/GDN/QSA/lm_head, FP8 PLE on GPU, lossless BF16 KV cache) paired with
+# RadixArk/Qwen4-35B-A3B-Dflash2 block-diffusion drafter + lossless draft-only W4A16
+# NVFP4 quantization in ./patches (mounted read-only).
+#
+# To switch to the 100% lossless FP8 checkpoint, set in .env:
+#   MODEL_PATH=Qwen/Qwen4-35B-A3B-FP8
+#   MEM_FRACTION=0.65
+#
+# Configure HOST, PORT, MODEL_PATH, MEM_FRACTION, CONTEXT_LENGTH, and HF_HUB_OFFLINE
+# in .env (see .env.example). Defaults bind to 127.0.0.1:8000 with 1M context.
+services:
+  qwen4-35b-a3b:
+    image: ${SGLANG_IMAGE:-lmsysorg/sglang:qwen4@sha256:a574b8c4d271459718a64f9dacd5ba373fcd4e75ee99770abeab4203557eccbd}
+    container_name: qwen4-35b-a3b-sglang
+    restart: unless-stopped
+    network_mode: host
+    ipc: host
+    # Pin to DGX Spark's 10 Cortex-X925 big cores (3.9 GHz; avoid 2.8 GHz Cortex-A725 cores).
+    cpuset: "5-9,15-19"
+    shm_size: 16g
+    ulimits:
+      memlock: -1
+      stack: 67108864
+    volumes:
+      - ${HOME}/.cache/huggingface:/root/.cache/huggingface
+      - ${HOME}/.cache/flashinfer:/root/.cache/flashinfer
+      - ${HOME}/.cache/sglang:/root/.cache/sglang
+      # Strictly lossless draft-only W4A16 NVFP4 quantization (CuTe-DSL) for DFlash2
+      - ./patches/dflash.py:/sgl-workspace/sglang/python/sglang/srt/models/dflash.py:ro
+      - ./patches/dflash_worker_v2.py:/sgl-workspace/sglang/python/sglang/srt/speculative/dflash_worker_v2.py:ro
+      # Autotuned GB10 Triton FP8 MoE configs (active when MODEL_PATH=Qwen/Qwen4-35B-A3B-FP8)
+      - ./patches/moe_configs:/patches/moe_configs:ro
+    environment:
+      - HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-0}
+      - MAX_JOBS=4
+      # Draft-only W4A16 NVFP4 quantization via FlashInfer CuTe-DSL (target verify untouched)
+      - SGLANG_QWEN4_NVFP4_DRAFT=1
+      # GB10 Triton FP8 MoE config directory (no-op for NVFP4 Marlin; speeds up FP8 mode)
+      - SGLANG_MOE_CONFIG_DIR=/patches/moe_configs
+      # DFlash2 sliding-window KV ring (~0.22-0.51 GB fixed vs multi-GB full draft pool)
+      - SGLANG_ENABLE_DFLASH_DRAFT_KV_RING=1
+    command:
+      - python3
+      - -m
+      - sglang.launch_server
+      - --model-path
+      - ${MODEL_PATH:-RadixArk/Qwen4-35B-A3B-NVFP4}
+      - --served-model-name
+      - qwen4-35b-a3b
+      - --trust-remote-code
+      - --no-ple-offload-embedding
+      - --kv-cache-dtype
+      - bfloat16
+      - --mem-fraction-static
+      - ${MEM_FRACTION:-0.74}
+      - --context-length
+      - ${CONTEXT_LENGTH:-1048576}
+      - --speculative-algorithm
+      - DFLASH
+      - --speculative-draft-model-path
+      - RadixArk/Qwen4-35B-A3B-Dflash2
+      - --speculative-draft-attention-backend
+      - fa4
+      - --reasoning-parser
+      - qwen4
+      - --tool-call-parser
+      - qwen4
+      - --sampling-defaults
+      - model
+      - --host
+      - ${HOST:-127.0.0.1}
+      - --port
+      - ${PORT:-8000}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
