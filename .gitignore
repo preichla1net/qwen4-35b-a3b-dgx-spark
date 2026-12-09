@@ -7,3 +7,4 @@ __pycache__/
 results/*.tmp
 results/nightly_trend.csv
 results/nightly_latest.txt
+results/gpu_sampler_*.csv
