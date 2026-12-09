@@ -188,4 +188,8 @@ Community-sourced flag adopted from `sojufx/Qwen4-35B-A3B-NVFP4-DGX-Spark-Recipe
 
 - **Contention audit:** per-phase `#running-req` max = **1** for the api + single-stream windows (113 samples); conc window max = 8 (bench-internal, expected). Measurement clean.
 - Logs: `results/replayssm_20261209_113341_{api,single,conc}.log`.
-- Quality eval (`tests/eval_quality.py` vs FP8 BF16-KV reference): **pending** — results appended below.
+- **Quality eval (`tests/eval_quality.py` vs FP8 BF16-KV reference): PASS.**
+  - Run 1: **17/20** — fails `coding:lru_cache`, `coding:topo_sort`, `coding:csv_parse` (documented non-determinism flip candidates; `lru_cache` had failed identically on FP8 pre-RSSM).
+  - Run 2 (variance check): **20/20 (100%)** — all three flipped items pass; exceeds pre-RSSM raw (18/20) and the reference's own score (17/20). Run-1 failures were greedy-path non-determinism (community-documented: identical weights reproduced identical text on only 54/100 items across restarts), not a ReplaySSM effect.
+  - Distribution vs reference: prefix agreement **92.86%** (identical across both runs; pre-RSSM 95.45%), mean |Δlogprob| **0.0075–0.0142 nats** (improved vs pre-RSSM 0.0265), exact-16-tok **1/4** (pre-RSSM 2/4). The stable agreement shift = fold-every-commit changing fp accumulation order — expected for this flag (community canary: paired tie 311/488 vs 313/488).
+  - Logs: `results/eval_nvfp4_replayssm{,_run2}.{log,json}`.
