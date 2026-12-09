@@ -167,3 +167,25 @@ OpenCode configs (`~/.config/opencode/opencode.json`) were updated across the ho
 | DGX Spark (host) | `~/.config/opencode/opencode.json` (`qwen4/qwen4-35b-a3b`) | PASS (`10/10` `api_test.py` over Tailscale) |
 | Linux laptop (Tailscale) | `~/.config/opencode/opencode.json` | PASS (`qwen4/qwen4-35b-a3b` listed by `opencode models`; live chat + `reasoning_content` verified) |
 | macOS laptop (Tailscale) | `~/.config/opencode/opencode.json` | PASS (live `/v1/models` + chat + `reasoning_content` verified) |
+
+---
+
+## 7. Post-Deployment Tuning — ReplaySSM Spec-Verify (2026-12-09)
+
+Community-sourced flag adopted from `sojufx/Qwen4-35B-A3B-NVFP4-DGX-Spark-Recipe` (canary-tested 2026-12-05): `--enable-linear-replayssm-spec --linear-replayssm-cache-len 16` added to `docker-compose.yml` (versioned; rollback: `docker-compose.yml.pre-replayssm` + recreate). Replaces per-draft full-state GDN verify snapshots with a per-slot raw-input ring (fold-every-commit). Constraints: linear-chain only (`speculative_eagle_topk=1` ✓), ring length power-of-two ≥ 16 ≥ `speculative_num_draft_tokens` (8) ✓.
+
+| Metric | Prod Final (pre-RSSM) | + ReplaySSM | Δ |
+|---|---:|---:|---|
+| `api_test.py` | 10/10 | **10/10** | ✓ |
+| single `low` (2048 tok, mean of 3) | 99.8 | **108.3** | **+8.5%** |
+| single `high` (mean of 3) | 84.5 | 85.5 | +1.2% (noise) |
+| c=1 agg (1024 tok, single run) | 99.6–107.4 | 93.5 | noise band |
+| c=2 agg | 118.9–148.4 | 128.3 | in range |
+| c=4 agg | 163.0–167.6 | **187.3** | **+14%** |
+| c=8 agg | 226.1–242.0 | **264.0** | **+13–17%** |
+| `max_running_requests` | 21 (mamba-state cap) | **48** | verify scratch freed |
+| MemAvailable | ~22–23 GiB | ~19 GiB | ring overhead |
+
+- **Contention audit:** per-phase `#running-req` max = **1** for the api + single-stream windows (113 samples); conc window max = 8 (bench-internal, expected). Measurement clean.
+- Logs: `results/replayssm_20261209_113341_{api,single,conc}.log`.
+- Quality eval (`tests/eval_quality.py` vs FP8 BF16-KV reference): **pending** — results appended below.

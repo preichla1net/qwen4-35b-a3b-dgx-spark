@@ -64,6 +64,13 @@ services:
       - RadixArk/Qwen4-35B-A3B-Dflash2
       - --speculative-draft-attention-backend
       - fa4
+      # ReplaySSM spec-verify (fold-every-commit GDN verify ring; community recipe
+      # sojufx 2026-12-05: +12% code / +16% prose at c4, canary-tested). Ring len:
+      # power of two, >= 16, >= speculative_num_draft_tokens (8). Linear-chain only
+      # (eagle_topk=1). Rollback: docker-compose.yml.pre-replayssm + recreate.
+      - --enable-linear-replayssm-spec
+      - --linear-replayssm-cache-len
+      - "16"
       - --reasoning-parser
       - qwen4
       - --tool-call-parser
