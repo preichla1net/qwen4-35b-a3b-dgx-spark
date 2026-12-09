@@ -1,0 +1,21 @@
+# Boot-time user unit (concrete install, 2026-12-09).
+# Assumes the repo lives at /home/admin/qwen4-spark — adjust WorkingDirectory
+# (and the mem-watchdog unit's ExecStart path) for other clone locations.
+[Unit]
+Description=Qwen4-35B-A3B (SGLang + DFlash2) on DGX Spark
+After=default.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/home/admin/qwen4-spark
+# Wait for the docker daemon (up to 5 min). HOST=0.0.0.0 bind needs no Tailscale wait.
+ExecStartPre=/bin/bash -c 'for i in $(seq 60); do docker info >/dev/null 2>&1 && exit 0; sleep 5; done; exit 1'
+ExecStart=/usr/bin/docker compose up -d --remove-orphans
+# WARNING: stopping this unit stops the LLM server (ExecStop = docker compose down).
+ExecStop=/usr/bin/docker compose down
+TimeoutStartSec=900
+TimeoutStopSec=120
+
+[Install]
+WantedBy=default.target

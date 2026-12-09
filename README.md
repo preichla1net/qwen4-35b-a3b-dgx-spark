@@ -62,22 +62,43 @@ See [SESSION-REPORT.md](SESSION-REPORT.md) for the full architectural study, ban
 
 ```bash
 cp .env.example .env
-# Edit .env: set HOST=100.x.y.z for Tailscale serving, or keep 127.0.0.1 for local-only
+# Edit .env: HOST=127.0.0.1 (local-only), 100.x.y.z (tailnet IP only), or 0.0.0.0 (LAN + tailnet; the API is unauthenticated — see "Fleet Access & Exposure")
 docker compose up -d
 ```
 
 First startup downloads weights (if `HF_HUB_OFFLINE=0`) and runs one-time FlashInfer autotuning (~10 min cold; ~5 min on subsequent restarts with `~/.cache/sglang` persisted).
 
-### Systemd User Service (Auto-Start on Boot)
+### Systemd User Services (Auto-Start on Boot + Watchdogs)
+
+Two user units keep the stack alive across reboots and protect the host. Linger must be enabled (`loginctl show-user $USER | grep Linger` → `yes`; enable with `loginctl enable-linger $USER` if needed):
 
 ```bash
-cp systemd/qwen4-35b-a3b.service.example ~/.config/systemd/user/qwen4-35b-a3b.service
-# Edit Tailscale IP / WorkingDirectory if needed
+# 1. Boot service: waits for docker (up to 5 min), then `docker compose up -d`
+#    — an idempotent no-op when the container already runs with the current .env
+cp systemd/qwen4-35b-a3b.service ~/.config/systemd/user/
+#    adjust WorkingDirectory to your clone path (shipped file assumes /home/admin/qwen4-spark)
 systemctl --user daemon-reload
 systemctl --user enable --now qwen4-35b-a3b.service
+
+# 2. Watchdog: memory-kill + health-restart guard for the container
+cp systemd/mem-watchdog.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now mem-watchdog.service
 ```
 
-Update `~/.config/systemd/user/mem-watchdog.service.d/qwen4.conf` to set `Environment=CONTAINER=qwen4-35b-a3b-sglang` so the unified-memory watchdog protects the host cleanly.
+`systemd/mem-watchdog.sh` runs two guards (every knob is an env var; `WATCHDOG_DRY_RUN=1` exercises the decision logic without acting):
+- **Memory:** kills the container when `MemAvailable` < 3072 MiB for 3 consecutive seconds — it stays stopped on purpose while the host is under pressure; recover with `systemctl --user restart qwen4-35b-a3b`.
+- **Health:** `docker restart`s the container after 6 consecutive failed `/health` probes (5 s cadence), with a 600 s uptime grace so it never fights a legitimate model load, and a cap of 3 restarts per 30 min — on exhaustion it logs `GIVE-UP … HUMAN INTERVENTION needed` and cools down instead of restart-looping.
+
+⚠️ `systemctl --user stop qwen4-35b-a3b` stops the LLM server by design (`ExecStop = docker compose down`).
+
+### Fleet Access & Exposure
+
+The API is **unauthenticated** — anyone who can reach the port can use the GPU. This deployment runs `HOST=0.0.0.0` (tailnet **and** LAN reachable) as a deliberate choice; tailnet-only binding / ufw hardening was considered and declined. Guidelines for your own deployment:
+
+- Tailnet clients use `http://<tailscale-ip>:8000/v1` (`tailscale ip -4` to find it; MagicDNS `<host>.<tailnet>.ts.net` works too). Verify the full path with `python3 -I tests/api_test.py http://<tailscale-ip>:8000/v1`.
+- If the Spark's LAN address comes from DHCP, prefer Tailscale addresses in client configs (or add a router DHCP reservation) so clients survive IP changes.
+- `spark-miesb.local`-style mDNS names are unreliable on Windows — don't build client configs on them.
 
 ### OpenCode Integration
 
@@ -113,6 +134,10 @@ python3 -I tests/bench.py long 16000,64000,128000
 python3 -I tests/eval_quality.py --compare-ref results/ref_fp8_bf16kv.json
 ```
 
+### Nightly Regression Watch
+
+`nightly_bench.sh` runs the canonical `bench.py single`, then **contention-audits** the measurement window from the server log (per-minute `#running-req` must stay at 1 — any concurrent client, including the agent's own turns, shares the GPU and can halve single-stream numbers), appends `results/nightly_trend.csv` + `results/nightly_latest.txt`, and prints an `ALERT` line **only** when something is wrong: low < 95 or high < 75 tok/s, a contended window, or an unhealthy server. Healthy nights are silent (empty stdout). Schedule it with anything that runs shell on a timer — e.g. crontab `30 3 * * * /path/to/repo/nightly_bench.sh`, or a Hermes cron job with `no_agent=true` (script-only: zero LLM involvement during measurement).
+
 ---
 
 ## Repository Layout
@@ -124,6 +149,8 @@ python3 -I tests/eval_quality.py --compare-ref results/ref_fp8_bf16kv.json
 - `tests/` — Reproducible `api_test.py`, `bench_quick.py`, `bench.py`, `eval_quality.py`
 - `results/` — Saved quality reference (`ref_fp8_bf16kv.json`) and NVFP4 eval (`eval_nvfp4_marlin.json`)
 - `examples/opencode.json` — OpenCode provider + variant configuration
-- `systemd/qwen4-35b-a3b.service.example` — Tailscale-aware systemd user unit
+- `systemd/qwen4-35b-a3b.service` (+ `.service.example`) — boot-time auto-start user unit (concrete install + placeholder template)
+- `systemd/mem-watchdog.sh`, `systemd/mem-watchdog.service` — memory-kill + health-restart watchdog for the container
+- `nightly_bench.sh` — nightly canonical bench with contention audit, CSV trend, threshold alerts
 - `SESSION-REPORT.md` — Complete engineering report & experiment log
 - `LICENSE`, `NOTICE` — Apache-2.0 license and upstream patch attribution
