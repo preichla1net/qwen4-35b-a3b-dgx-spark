@@ -5,3 +5,5 @@ __pycache__/
 .venv/
 .venv-*/
 results/*.tmp
+results/nightly_trend.csv
+results/nightly_latest.txt
