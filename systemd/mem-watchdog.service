@@ -1,0 +1,12 @@
+[Unit]
+Description=Host memory watchdog — kills the Qwen4 SGLang container if MemAvailable stays critically low
+After=default.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/env bash /home/admin/qwen4-spark/systemd/mem-watchdog.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
