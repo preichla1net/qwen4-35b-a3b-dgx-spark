@@ -53,7 +53,7 @@ services:
       - --trust-remote-code
       - --no-ple-offload-embedding
       - --kv-cache-dtype
-      - bfloat16
+      - fp8_e4m3
       - --mem-fraction-static
       - ${MEM_FRACTION:-0.74}
       - --context-length
