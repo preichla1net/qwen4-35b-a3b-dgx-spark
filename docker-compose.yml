@@ -16,6 +16,7 @@ services:
     image: ${SGLANG_IMAGE:-lmsysorg/sglang:qwen4@sha256:a574b8c4d271459718a64f9dacd5ba373fcd4e75ee99770abeab4203557eccbd}
     container_name: qwen4-35b-a3b-sglang
     restart: unless-stopped
+    stop_grace_period: 120s
     network_mode: host
     ipc: host
     # Pin to DGX Spark's 10 Cortex-X925 big cores (3.9 GHz; avoid 2.8 GHz Cortex-A725 cores).
